@@ -951,6 +951,12 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
   const [busy, setBusy] = useState(false)
   const [newDir, setNewDir] = useState('')
   const [moving, setMoving] = useState(false)
+  const [progress, setProgress] = useState<any>(null)
+  const isShared = /\\Zomboid$/i.test(server.cachedir)
+  useEffect(() => {
+    const unsub = window.pz.server.onMoveProgress((p: any) => setProgress(p))
+    return () => { if (typeof unsub === 'function') unsub() }
+  }, [])
   const load = async () => {
     try {
       setList(await call(window.pz.backup.list(server.id)))
@@ -973,6 +979,7 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
     }
     if (!window.confirm(`确定把“${server.name}”的整个缓存/存档目录从\n${server.cachedir}\n移动到\n${newDir}\n吗？\n\n旧目录中的所有内容（Server 配置、db 账号、Saves 存档、Logs、backups 等）都会移动到新目录，启动脚本里的 -cachedir 也会同步更新。`)) return
     setMoving(true)
+    setProgress(null)
     try {
       const r = await call(window.pz.server.moveCachedir(server.id, newDir.trim()))
       onToast(`已移动存档目录到 ${r.newCachedir}${r.batUpdated ? '（启动脚本已更新）' : ''}`)
@@ -983,6 +990,7 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
       onToast(e.message, 'error')
     } finally {
       setMoving(false)
+      setProgress(null)
     }
   }
 
@@ -1024,7 +1032,10 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
       <div className="card">
         <h3>移动存档目录</h3>
         <p className="hint">
-          把当前缓存/存档目录整个移动到新位置（Server、db、Saves、Logs、backups 等全部内容），并更新服务器档案与启动脚本中的 -cachedir。需要先停止服务器。
+          把当前缓存/存档目录移动到新位置，并更新服务器档案与启动脚本中的 -cachedir。需要先停止服务器。
+          {isShared
+            ? ' 检测到这是与客户端共用的默认目录（C:\\Users\\...\\Zomboid）：只会移动服务器数据（Server、db、Saves/Multiplayer/<servername>、Logs、backups 等），客户端自己的配置、mods、单机存档和 Viewpoint 缓存会保留在原处。'
+            : ' 该目录下全部内容都会被移动。'}
         </p>
         <div className="row" style={{ marginTop: 8 }}>
           <input
@@ -1049,6 +1060,27 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
           </button>
         </div>
         {running && <div className="hint" style={{ marginTop: 6, color: 'var(--yellow)' }}>服务器正在运行，请先停止后再移动。</div>}
+        {moving && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ height: 8, background: '#0f141b', borderRadius: 4, overflow: 'hidden' }}>
+              <div
+                style={{
+                  height: '100%',
+                  width: `${progress?.percent ?? 0}%`,
+                  background: 'var(--accent)',
+                  transition: 'width 0.2s',
+                }}
+              />
+            </div>
+            <div className="hint" style={{ marginTop: 4 }}>
+              {progress
+                ? progress.phase === 'delete'
+                  ? `正在清理旧目录… ${progress.percent}%`
+                  : `正在复制文件 ${progress.percent}% · ${fmtSize(progress.done)} / ${fmtSize(progress.total)} · ${progress.current || ''}`
+                : '准备移动…'}
+            </div>
+          </div>
+        )}
       </div>
       <div className="card">
         <h3>存档位置</h3>

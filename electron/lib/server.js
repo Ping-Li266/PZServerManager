@@ -2,6 +2,7 @@
 const fs = require('fs')
 const path = require('path')
 const { spawn, execFile } = require('child_process')
+const { Worker } = require('worker_threads')
 const { listJavaProcesses, readText, backupFile, runPowerShell } = require('./util')
 
 function cachedirOf(server) {
@@ -102,14 +103,42 @@ async function readLog(server, lines = 200) {
   return { file, exists: true, text: arr.slice(-lines).join('\n'), size: fs.statSync(file).size }
 }
 
+const SHARED_DEFAULT_CACHEDIR = path.join(process.env.USERPROFILE || '', 'Zomboid')
+
+function isSharedCachedir(server) {
+  return path.resolve(server.cachedir).toLowerCase() === path.resolve(SHARED_DEFAULT_CACHEDIR).toLowerCase()
+}
+
 /**
- * 移动服务器存档目录（cachedir）：
- *  - 要求服务器已停止
- *  - 复制原 cachedir 下所有内容到新目录，确认后删除旧内容
- *  - 更新服务器档案
- *  - 如果启动脚本里写死了 -cachedir=... 则同步更新；没有则追加到 java 命令行
+ * 生成移动计划：
+ *  - 普通独立 cachedir：移动全部顶层内容
+ *  - 共享的默认用户目录（C:\Users\xxx\Zomboid，与客户端共用）：
+ *      只移动服务器相关数据（Server/db/Logs/backups/Saves/Multiplayer/<servername> 等），
+ *      客户端自己的配置、viewpoint 缓存、单机存档等保持原位；
+ *      options.ini / version.txt 只复制不删除，客户端仍可正常使用。
  */
-async function moveCachedir(server, newPathRaw) {
+function buildMovePlan(server) {
+  const oldDir = path.resolve(server.cachedir)
+  if (!isSharedCachedir(server)) {
+    const ents = fs.readdirSync(oldDir)
+    return ents.map((name) => ({ rel: name, copyOnly: false }))
+  }
+  const plan = []
+  for (const name of ['Server', 'db', 'Logs', 'backups', 'mod_storage', 'Lua', 'Crafting', 'messaging']) {
+    if (fs.existsSync(path.join(oldDir, name))) plan.push({ rel: name, copyOnly: false })
+  }
+  const saveRel = path.join('Saves', 'Multiplayer', server.servername)
+  if (fs.existsSync(path.join(oldDir, saveRel))) plan.push({ rel: saveRel, copyOnly: false })
+  for (const name of ['latestSave.ini', 'ItemTracker.log', 'server-console.txt']) {
+    if (fs.existsSync(path.join(oldDir, name))) plan.push({ rel: name, copyOnly: false })
+  }
+  for (const name of ['options.ini', 'version.txt']) {
+    if (fs.existsSync(path.join(oldDir, name))) plan.push({ rel: name, copyOnly: true })
+  }
+  return plan
+}
+
+async function moveCachedir(server, newPathRaw, onProgress) {
   const st = await status(server)
   if (st.running) throw new Error('请先停止服务器再移动存档目录')
   const oldDir = path.resolve(server.cachedir)
@@ -128,22 +157,28 @@ async function moveCachedir(server, newPathRaw) {
     fs.mkdirSync(newDir, { recursive: true })
   }
 
-  const entries = fs.readdirSync(oldDir)
-  for (const name of entries) {
-    const src = path.join(oldDir, name)
-    const dst = path.join(newDir, name)
-    fs.cpSync(src, dst, { recursive: true, force: true })
-  }
+  const plan = buildMovePlan(server)
+  if (!plan.length) throw new Error('没有可移动的服务器数据')
 
-  // 校验：新目录里至少要有同样的顶层条目
-  const copied = fs.readdirSync(newDir)
-  const missing = entries.filter((e) => !copied.includes(e))
-  if (missing.length) throw new Error('复制校验失败，缺少: ' + missing.join(', '))
-
-  // 复制成功后再删除旧目录内容
-  for (const name of entries) {
-    fs.rmSync(path.join(oldDir, name), { recursive: true, force: true })
-  }
+  const worker = new Worker(path.join(__dirname, 'moveWorker.js'), {
+    workerData: { oldDir, newDir, items: plan },
+  })
+  const result = await new Promise((resolve, reject) => {
+    worker.on('message', (m) => {
+      if (!m) return
+      if (m.type === 'progress') {
+        if (typeof onProgress === 'function') onProgress(m)
+      } else if (m.type === 'done') {
+        resolve(m.result)
+      } else if (m.type === 'error') {
+        reject(new Error(m.error))
+      }
+    })
+    worker.on('error', (e) => reject(e))
+    worker.on('exit', (code) => {
+      if (code !== 0) reject(new Error('移动进程异常退出: ' + code))
+    })
+  })
 
   // 更新启动脚本中的 -cachedir
   let batUpdated = false
@@ -151,10 +186,11 @@ async function moveCachedir(server, newPathRaw) {
   if (fs.existsSync(bat)) {
     const original = fs.readFileSync(bat, 'utf8')
     let next = original
-    if (/-cachedir=\S+/.test(next)) {
-      next = next.replace(/-cachedir=\S+/, `-cachedir=${newDir}`)
+    const quoted = /\s/.test(newDir) ? `"${newDir}"` : newDir
+    if (/-cachedir=(?:"[^"]*"|\S+)/.test(next)) {
+      next = next.replace(/-cachedir=(?:"[^"]*"|\S+)/, `-cachedir=${quoted}`)
     } else if (/zombie\.network\.GameServer\b/.test(next)) {
-      next = next.replace(/zombie\.network\.GameServer\b/, `zombie.network.GameServer -cachedir=${newDir}`)
+      next = next.replace(/zombie\.network\.GameServer\b/, `zombie.network.GameServer -cachedir=${quoted}`)
     }
     if (next !== original) {
       fs.copyFileSync(bat, `${bat}.bak-${Date.now()}`)
@@ -163,7 +199,17 @@ async function moveCachedir(server, newPathRaw) {
     }
   }
 
-  return { oldCachedir: oldDir, newCachedir: newDir, movedItems: entries.length, batUpdated, bat: bat }
+  return {
+    oldCachedir: oldDir,
+    newCachedir: newDir,
+    movedItems: plan.length,
+    files: result.files,
+    bytes: result.bytes,
+    shared: isSharedCachedir(server),
+    plan,
+    batUpdated,
+    bat,
+  }
 }
 
-module.exports = { logPath, findProcesses, status, start, stop, readLog, batPathOf, moveCachedir }
+module.exports = { logPath, findProcesses, status, start, stop, readLog, batPathOf, moveCachedir, isSharedCachedir, buildMovePlan }

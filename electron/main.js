@@ -107,12 +107,18 @@ if (gotLock) app.whenReady().then(() => {
     return serverSvc.start(s)
   }))
   ipcMain.handle('server:log', ok(async (id, lines) => serverSvc.readLog(getServer(id), lines || 200)))
-  ipcMain.handle('server:moveCachedir', ok(async (id, newPath) => {
-    const s = getServer(id)
-    const res = await serverSvc.moveCachedir(s, newPath)
-    profiles.update(id, { cachedir: res.newCachedir })
-    return res
-  }))
+  ipcMain.handle('server:moveCachedir', async (event, id, newPath) => {
+    try {
+      const s = getServer(id)
+      const res = await serverSvc.moveCachedir(s, newPath, (p) => {
+        if (!event.sender.isDestroyed()) event.sender.send('server:moveProgress', p)
+      })
+      profiles.update(id, { cachedir: res.newCachedir })
+      return { ok: true, data: res }
+    } catch (e) {
+      return { ok: false, error: String(e && e.message ? e.message : e) }
+    }
+  })
 
   ipcMain.handle('ini:read', ok(async (id) => ini.readIni(getServer(id))))
   ipcMain.handle('ini:write', ok(async (id, changes) => ini.writeIni(getServer(id), changes)))
