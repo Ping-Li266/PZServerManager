@@ -28,6 +28,7 @@
   "build": {
     "appId": "local.pz.server.manager",
     "productName": "PZ Server Manager",
+    "compression": "normal",
     "files": [
       "dist/**",
       "electron/**",
@@ -43,7 +44,8 @@
           "arch": ["x64"]
         }
       ],
-      "artifactName": "PZServerManager.${ext}"
+      "artifactName": "PZServerManager.${ext}",
+      "signAndEditExecutable": false
     }
   }
 }
