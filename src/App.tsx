@@ -780,6 +780,34 @@ function AccountsTab({ server, running, onToast }: any) {
     }
   }
 
+  const resetDefault = async (acc: any) => {
+    if (!window.confirm(`确定将账号“${acc.username}”的密码重置为默认密码 123456 吗？`)) return
+    try {
+      await call(window.pz.accounts.resetDefault(server.id, acc.id))
+      onToast(`账号 ${acc.username} 的密码已重置为默认密码 123456`)
+      if (resetTarget && resetTarget.id === acc.id) {
+        setResetTarget(null)
+        setNewPassword('')
+      }
+      await load()
+    } catch (e: any) {
+      onToast(e.message, 'error')
+    }
+  }
+
+  const resetAllDefault = async () => {
+    if (!window.confirm('确定将全部账号（包括 admin）的密码都重置为默认密码 123456 吗？')) return
+    try {
+      const r = await call(window.pz.accounts.resetAllDefault(server.id))
+      onToast(`已将 ${r.count} 个账号的密码重置为默认密码 123456`)
+      setResetTarget(null)
+      setNewPassword('')
+      await load()
+    } catch (e: any) {
+      onToast(e.message, 'error')
+    }
+  }
+
   const remove = async (acc: any) => {
     if (!window.confirm(`确定删除账号“${acc.username}”吗？`)) return
     try {
@@ -820,6 +848,9 @@ function AccountsTab({ server, running, onToast }: any) {
           <button className="btn" onClick={load}>
             刷新
           </button>
+          <button className="btn" onClick={resetAllDefault}>
+            全部重置为默认密码(123456)
+          </button>
           <button className="btn danger" onClick={wipe}>
             清空玩家账号（保留 admin）
           </button>
@@ -854,6 +885,9 @@ function AccountsTab({ server, running, onToast }: any) {
                 <td>
                   <button className="btn small" onClick={() => { setResetTarget(a); setNewPassword('') }}>
                     查看/修改密码
+                  </button>{' '}
+                  <button className="btn small" onClick={() => resetDefault(a)}>
+                    重置默认密码
                   </button>{' '}
                   <button className="btn small danger" onClick={() => remove(a)}>
                     删除
@@ -931,6 +965,9 @@ function AccountsTab({ server, running, onToast }: any) {
               <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoFocus />
             </div>
             <div className="row">
+              <button className="btn" onClick={() => resetDefault(resetTarget)}>
+                设为默认密码(123456)
+              </button>
               <span className="spacer" />
               <button className="btn" onClick={() => setResetTarget(null)}>
                 取消

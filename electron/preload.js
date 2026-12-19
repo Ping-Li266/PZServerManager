@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('pz', {
     update: (id, accId, payload) => invoke('accounts:update', id, accId, payload),
     remove: (id, accId) => invoke('accounts:remove', id, accId),
     wipe: (id) => invoke('accounts:wipe', id),
+    resetDefault: (id, accId) => invoke('accounts:resetDefault', id, accId),
+    resetAllDefault: (id) => invoke('accounts:resetAllDefault', id),
   },
   mods: {
     analyze: (id) => invoke('mods:analyze', id),

@@ -139,6 +139,8 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('accounts:update', ok(async (id, accId, payload) => accounts.update(getServer(id), accId, payload)))
   ipcMain.handle('accounts:remove', ok(async (id, accId) => accounts.removeAccount(getServer(id), accId)))
   ipcMain.handle('accounts:wipe', ok(async (id) => accounts.wipePlayers(getServer(id))))
+  ipcMain.handle('accounts:resetDefault', ok(async (id, accId) => accounts.resetToDefault(getServer(id), accId)))
+  ipcMain.handle('accounts:resetAllDefault', ok(async (id) => accounts.resetAllToDefault(getServer(id))))
 
   ipcMain.handle('mods:analyze', ok(async (id) => mods.analyze(getServer(id))))
   ipcMain.handle('mods:removeMissing', ok(async (id) => mods.removeMissing(getServer(id))))

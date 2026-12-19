@@ -144,6 +144,30 @@ async function removeAccount(server, id) {
   })
 }
 
+const DEFAULT_PASSWORD = '123456'
+
+async function resetToDefault(server, id) {
+  return withWritableDb(server, (db) => {
+    const rows = all(db, 'SELECT id FROM whitelist WHERE id = ?', [Number(id)])
+    if (!rows.length) throw new Error('账号不存在')
+    const stmt = db.prepare('UPDATE whitelist SET password = ? WHERE id = ?')
+    stmt.run([bcrypt.hashSync(DEFAULT_PASSWORD, 12), Number(id)])
+    stmt.free()
+    return { ok: true, password: DEFAULT_PASSWORD }
+  })
+}
+
+async function resetAllToDefault(server) {
+  return withWritableDb(server, (db) => {
+    const rows = all(db, 'SELECT id FROM whitelist')
+    const hash = bcrypt.hashSync(DEFAULT_PASSWORD, 12)
+    const stmt = db.prepare('UPDATE whitelist SET password = ?')
+    stmt.run([hash])
+    stmt.free()
+    return { ok: true, count: rows.length, password: DEFAULT_PASSWORD }
+  })
+}
+
 async function wipePlayers(server) {
   return withWritableDb(server, (db) => {
     const stmt = db.prepare("DELETE FROM whitelist WHERE lower(username) != 'admin' AND role != 7")
@@ -154,4 +178,4 @@ async function wipePlayers(server) {
   })
 }
 
-module.exports = { dbPath, list, add, update, removeAccount, wipePlayers }
+module.exports = { dbPath, list, add, update, removeAccount, wipePlayers, resetToDefault, resetAllToDefault, DEFAULT_PASSWORD }
