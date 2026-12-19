@@ -360,8 +360,67 @@ export default function App() {
 }
 
 function OverviewTab({ server, status, onDelete, onToast }: any) {
+  const [mem, setMem] = useState<any>(null)
+  const [xms, setXms] = useState('')
+  const [xmx, setXmx] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const loadMem = async () => {
+    try {
+      const m = await call(window.pz.server.getMemory(server.id))
+      setMem(m)
+      setXms(m.xmsMB ? String(m.xmsMB / 1024) : '4')
+      setXmx(m.xmxMB ? String(m.xmxMB / 1024) : '4')
+    } catch (e: any) {
+      onToast(e.message, 'error')
+    }
+  }
+  useEffect(() => {
+    loadMem()
+  }, [server.id])
+
+  const saveMem = async () => {
+    const xmsMB = Math.round(Number(xms) * 1024)
+    const xmxMB = Math.round(Number(xmx) * 1024)
+    if (!Number.isFinite(xmsMB) || !Number.isFinite(xmxMB) || xmsMB <= 0 || xmxMB <= 0) {
+      onToast('请输入有效的内存大小（GB）', 'error')
+      return
+    }
+    setSaving(true)
+    try {
+      await call(window.pz.server.setMemory(server.id, xmsMB, xmxMB))
+      onToast('内存分配已保存' + (status?.running ? '，重启服务器后生效' : ''))
+      await loadMem()
+    } catch (e: any) {
+      onToast(e.message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <>
+      <div className="card">
+        <h3>内存分配</h3>
+        <div className="row wrap" style={{ alignItems: 'flex-end', gap: 16 }}>
+          <div className="field" style={{ marginBottom: 0, width: 200 }}>
+            <label>初始内存 -Xms (GB)</label>
+            <input type="number" step="0.5" min="0.25" value={xms} onChange={(e) => setXms(e.target.value)} />
+          </div>
+          <div className="field" style={{ marginBottom: 0, width: 200 }}>
+            <label>最大内存 -Xmx (GB)</label>
+            <input type="number" step="0.5" min="0.25" value={xmx} onChange={(e) => setXmx(e.target.value)} />
+          </div>
+          <button className="btn primary" onClick={saveMem} disabled={saving || !mem}>
+            保存内存设置
+          </button>
+        </div>
+        <p className="hint" style={{ marginTop: 10 }}>
+          修改的是启动脚本中的 <span className="mono">-Xms / -Xmx</span> 参数：{mem?.bat || ''}
+          {mem && !mem.exists ? '（未找到脚本）' : ''}
+          {status?.running ? '。服务器运行中，需重启后生效。' : '。建议 -Xms 与 -Xmx 保持一致以避免卡顿。'}
+        </p>
+      </div>
       <div className="card">
         <h3>运行状态</h3>
         <div className="kv">

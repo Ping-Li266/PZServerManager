@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('pz', {
     stop: (id) => invoke('server:stop', id),
     restart: (id) => invoke('server:restart', id),
     log: (id, lines) => invoke('server:log', id, lines),
+    getMemory: (id) => invoke('server:getMemory', id),
+    setMemory: (id, xmsMB, xmxMB) => invoke('server:setMemory', id, xmsMB, xmxMB),
     moveCachedir: (id, newPath) => invoke('server:moveCachedir', id, newPath),
     onMoveProgress: (cb) => {
       const listener = (_event, data) => cb(data)

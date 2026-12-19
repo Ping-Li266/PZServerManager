@@ -107,6 +107,13 @@ if (gotLock) app.whenReady().then(() => {
     return serverSvc.start(s)
   }))
   ipcMain.handle('server:log', ok(async (id, lines) => serverSvc.readLog(getServer(id), lines || 200)))
+  ipcMain.handle('server:getMemory', ok(async (id) => serverSvc.getMemory(getServer(id))))
+  ipcMain.handle('server:setMemory', ok(async (id, xmsMB, xmxMB) => {
+    const s = getServer(id)
+    const res = serverSvc.setMemory(s, xmsMB, xmxMB)
+    profiles.update(id, { launch: { javaArgs: [`-Xms${res.xmsMB}m`, `-Xmx${res.xmxMB}m`] } })
+    return res
+  }))
   ipcMain.handle('server:moveCachedir', async (event, id, newPath) => {
     try {
       const s = getServer(id)

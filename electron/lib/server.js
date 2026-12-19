@@ -219,4 +219,60 @@ async function moveCachedir(server, newPathRaw, onProgress, onCopied) {
   }
 }
 
-module.exports = { logPath, findProcesses, status, start, stop, readLog, batPathOf, moveCachedir, isSharedCachedir, buildMovePlan }
+function parseMemArg(text, flag) {
+  const m = new RegExp(`-${flag}(\\d+)([mg])?`, 'i').exec(text || '')
+  if (!m) return null
+  const n = parseInt(m[1], 10)
+  const unit = (m[2] || 'm').toLowerCase()
+  return unit === 'g' ? n * 1024 : n
+}
+
+/** 读取启动脚本中的 -Xms / -Xmx（返回 MB） */
+function getMemory(server) {
+  const bat = batPathOf(server)
+  let text = ''
+  if (fs.existsSync(bat)) text = fs.readFileSync(bat, 'utf8')
+  return {
+    bat,
+    exists: fs.existsSync(bat),
+    xmsMB: parseMemArg(text, 'Xms'),
+    xmxMB: parseMemArg(text, 'Xmx'),
+  }
+}
+
+/** 修改启动脚本中的 -Xms / -Xmx（单位 MB） */
+function setMemory(server, xmsMB, xmxMB) {
+  const xms = Math.round(Number(xmsMB))
+  const xmx = Math.round(Number(xmxMB))
+  if (!Number.isFinite(xms) || !Number.isFinite(xmx)) throw new Error('内存数值无效')
+  if (xms < 256) throw new Error('最小内存不能低于 256MB')
+  if (xmx < 256) throw new Error('最大内存不能低于 256MB')
+  if (xms > xmx) throw new Error('最小内存不能大于最大内存')
+  if (xmx > 65536) throw new Error('最大内存不能超过 65536MB')
+  const bat = batPathOf(server)
+  if (!fs.existsSync(bat)) throw new Error('找不到启动脚本: ' + bat)
+  const original = fs.readFileSync(bat, 'utf8')
+  let next = original
+  const hasXms = /-Xms\S+/i.test(next)
+  const hasXmx = /-Xmx\S+/i.test(next)
+  if (hasXms) next = next.replace(/-Xms\S+/i, `-Xms${xms}m`)
+  if (hasXmx) next = next.replace(/-Xmx\S+/i, `-Xmx${xmx}m`)
+  if (!hasXms || !hasXmx) {
+    // 插在 java.exe 参数之后（或 GameServer 之前）
+    const insert = `${!hasXms ? ` -Xms${xms}m` : ''}${!hasXmx ? ` -Xmx${xmx}m` : ''}`
+    if (/java\.exe"\s*/i.test(next)) {
+      next = next.replace(/(java\.exe"\s*)/i, `$1${insert.trim()} `)
+    } else if (/zombie\.network\.GameServer\b/.test(next)) {
+      next = next.replace(/zombie\.network\.GameServer\b/, `${insert.trim()} zombie.network.GameServer`)
+    } else {
+      throw new Error('启动脚本格式无法识别')
+    }
+  }
+  if (next !== original) {
+    fs.copyFileSync(bat, `${bat}.bak-${Date.now()}`)
+    fs.writeFileSync(bat, next, 'utf8')
+  }
+  return { ok: true, bat, xmsMB: xms, xmxMB: xmx, changed: next !== original }
+}
+
+module.exports = { logPath, findProcesses, status, start, stop, readLog, batPathOf, moveCachedir, isSharedCachedir, buildMovePlan, getMemory, setMemory }
