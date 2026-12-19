@@ -52,7 +52,19 @@ function ok(fn) {
   }
 }
 
-app.whenReady().then(() => {
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    }
+  })
+}
+
+if (gotLock) app.whenReady().then(() => {
   // 首次运行自动导入默认的两个服务器（若 profile 为空）
   const data = profiles.load()
   if (!data.servers.length) {
@@ -147,6 +159,7 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
