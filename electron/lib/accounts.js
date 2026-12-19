@@ -75,6 +75,7 @@ async function list(server) {
     ).map((a) => ({
       id: a.id,
       username: a.username,
+      passwordHash: a.password || '',
       hasPassword: !!(a.password && String(a.password).length > 0),
       lastConnection: a.lastConnection || '',
       role: a.role,

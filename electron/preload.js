@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('pz', {
     stop: (id) => invoke('server:stop', id),
     restart: (id) => invoke('server:restart', id),
     log: (id, lines) => invoke('server:log', id, lines),
+    moveCachedir: (id, newPath) => invoke('server:moveCachedir', id, newPath),
   },
   ini: {
     read: (id) => invoke('ini:read', id),

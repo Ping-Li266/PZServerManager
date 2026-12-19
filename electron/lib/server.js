@@ -102,4 +102,68 @@ async function readLog(server, lines = 200) {
   return { file, exists: true, text: arr.slice(-lines).join('\n'), size: fs.statSync(file).size }
 }
 
-module.exports = { logPath, findProcesses, status, start, stop, readLog, batPathOf }
+/**
+ * 移动服务器存档目录（cachedir）：
+ *  - 要求服务器已停止
+ *  - 复制原 cachedir 下所有内容到新目录，确认后删除旧内容
+ *  - 更新服务器档案
+ *  - 如果启动脚本里写死了 -cachedir=... 则同步更新；没有则追加到 java 命令行
+ */
+async function moveCachedir(server, newPathRaw) {
+  const st = await status(server)
+  if (st.running) throw new Error('请先停止服务器再移动存档目录')
+  const oldDir = path.resolve(server.cachedir)
+  const newDir = path.resolve(String(newPathRaw || '').trim())
+  if (!newPathRaw || !String(newPathRaw).trim()) throw new Error('请填写新的存档目录')
+  if (oldDir.toLowerCase() === newDir.toLowerCase()) throw new Error('新旧目录相同')
+  const rel = path.relative(oldDir, newDir)
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) throw new Error('新目录不能位于旧目录内部')
+  const rel2 = path.relative(newDir, oldDir)
+  if (rel2 && !rel2.startsWith('..') && !path.isAbsolute(rel2)) throw new Error('新目录不能包含旧目录')
+  if (!fs.existsSync(oldDir)) throw new Error('旧存档目录不存在: ' + oldDir)
+  if (fs.existsSync(newDir)) {
+    const existing = fs.readdirSync(newDir)
+    if (existing.length) throw new Error('新目录已存在且不为空，请选择空目录: ' + newDir)
+  } else {
+    fs.mkdirSync(newDir, { recursive: true })
+  }
+
+  const entries = fs.readdirSync(oldDir)
+  for (const name of entries) {
+    const src = path.join(oldDir, name)
+    const dst = path.join(newDir, name)
+    fs.cpSync(src, dst, { recursive: true, force: true })
+  }
+
+  // 校验：新目录里至少要有同样的顶层条目
+  const copied = fs.readdirSync(newDir)
+  const missing = entries.filter((e) => !copied.includes(e))
+  if (missing.length) throw new Error('复制校验失败，缺少: ' + missing.join(', '))
+
+  // 复制成功后再删除旧目录内容
+  for (const name of entries) {
+    fs.rmSync(path.join(oldDir, name), { recursive: true, force: true })
+  }
+
+  // 更新启动脚本中的 -cachedir
+  let batUpdated = false
+  const bat = batPathOf(server)
+  if (fs.existsSync(bat)) {
+    const original = fs.readFileSync(bat, 'utf8')
+    let next = original
+    if (/-cachedir=\S+/.test(next)) {
+      next = next.replace(/-cachedir=\S+/, `-cachedir=${newDir}`)
+    } else if (/zombie\.network\.GameServer\b/.test(next)) {
+      next = next.replace(/zombie\.network\.GameServer\b/, `zombie.network.GameServer -cachedir=${newDir}`)
+    }
+    if (next !== original) {
+      fs.copyFileSync(bat, `${bat}.bak-${Date.now()}`)
+      fs.writeFileSync(bat, next, 'utf8')
+      batUpdated = true
+    }
+  }
+
+  return { oldCachedir: oldDir, newCachedir: newDir, movedItems: entries.length, batUpdated, bat: bat }
+}
+
+module.exports = { logPath, findProcesses, status, start, stop, readLog, batPathOf, moveCachedir }

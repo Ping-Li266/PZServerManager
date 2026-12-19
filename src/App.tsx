@@ -276,7 +276,7 @@ export default function App() {
               {tab === 'sandbox' && <SandboxTab server={selected} running={!!statusMap[selected.id]?.running} onToast={showToast} />}
               {tab === 'mods' && <ModsTab server={selected} onToast={showToast} />}
               {tab === 'accounts' && <AccountsTab server={selected} running={!!statusMap[selected.id]?.running} onToast={showToast} />}
-              {tab === 'saves' && <SavesTab server={selected} running={!!statusMap[selected.id]?.running} onToast={showToast} />}
+              {tab === 'saves' && <SavesTab server={selected} running={!!statusMap[selected.id]?.running} onToast={showToast} onServersChanged={loadServers} />}
               {tab === 'logs' && <LogsTab server={selected} />}
             </div>
           </>
@@ -853,7 +853,7 @@ function AccountsTab({ server, running, onToast }: any) {
                 <td>{a.lastConnection || '-'}</td>
                 <td>
                   <button className="btn small" onClick={() => { setResetTarget(a); setNewPassword('') }}>
-                    重置密码
+                    查看/修改密码
                   </button>{' '}
                   <button className="btn small danger" onClick={() => remove(a)}>
                     删除
@@ -907,9 +907,27 @@ function AccountsTab({ server, running, onToast }: any) {
       {resetTarget && (
         <div className="modal-mask" onClick={() => setResetTarget(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3>重置密码：{resetTarget.username}</h3>
+            <h3>账号密码：{resetTarget.username}</h3>
             <div className="field">
-              <label>新密码</label>
+              <label>当前密码（bcrypt 哈希，不可逆；游戏内校验用，只能重置不能还原明文）</label>
+              <textarea readOnly value={resetTarget.passwordHash || '（未设置密码）'} rows={3} className="mono" />
+              <div className="row" style={{ marginTop: 6 }}>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    if (resetTarget.passwordHash) {
+                      navigator.clipboard.writeText(resetTarget.passwordHash)
+                      onToast('密码哈希已复制')
+                    }
+                  }}
+                  disabled={!resetTarget.passwordHash}
+                >
+                  复制哈希
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <label>设置新密码</label>
               <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoFocus />
             </div>
             <div className="row">
@@ -918,7 +936,7 @@ function AccountsTab({ server, running, onToast }: any) {
                 取消
               </button>
               <button className="btn primary" onClick={resetPw} disabled={!newPassword}>
-                确认重置
+                修改密码
               </button>
             </div>
           </div>
@@ -928,9 +946,11 @@ function AccountsTab({ server, running, onToast }: any) {
   )
 }
 
-function SavesTab({ server, running, onToast }: any) {
+function SavesTab({ server, running, onToast, onServersChanged }: any) {
   const [list, setList] = useState<any[]>([])
   const [busy, setBusy] = useState(false)
+  const [newDir, setNewDir] = useState('')
+  const [moving, setMoving] = useState(false)
   const load = async () => {
     try {
       setList(await call(window.pz.backup.list(server.id)))
@@ -941,6 +961,30 @@ function SavesTab({ server, running, onToast }: any) {
   useEffect(() => {
     load()
   }, [server.id])
+
+  const moveDir = async () => {
+    if (!newDir.trim()) {
+      onToast('请先选择新的存档目录', 'error')
+      return
+    }
+    if (running) {
+      onToast('请先停止服务器再移动存档目录', 'error')
+      return
+    }
+    if (!window.confirm(`确定把“${server.name}”的整个缓存/存档目录从\n${server.cachedir}\n移动到\n${newDir}\n吗？\n\n旧目录中的所有内容（Server 配置、db 账号、Saves 存档、Logs、backups 等）都会移动到新目录，启动脚本里的 -cachedir 也会同步更新。`)) return
+    setMoving(true)
+    try {
+      const r = await call(window.pz.server.moveCachedir(server.id, newDir.trim()))
+      onToast(`已移动存档目录到 ${r.newCachedir}${r.batUpdated ? '（启动脚本已更新）' : ''}`)
+      setNewDir('')
+      if (onServersChanged) await onServersChanged()
+      await load()
+    } catch (e: any) {
+      onToast(e.message, 'error')
+    } finally {
+      setMoving(false)
+    }
+  }
 
   const create = async () => {
     if (running) {
@@ -977,6 +1021,35 @@ function SavesTab({ server, running, onToast }: any) {
 
   return (
     <>
+      <div className="card">
+        <h3>移动存档目录</h3>
+        <p className="hint">
+          把当前缓存/存档目录整个移动到新位置（Server、db、Saves、Logs、backups 等全部内容），并更新服务器档案与启动脚本中的 -cachedir。需要先停止服务器。
+        </p>
+        <div className="row" style={{ marginTop: 8 }}>
+          <input
+            type="text"
+            value={newDir}
+            onChange={(e) => setNewDir(e.target.value)}
+            placeholder="选择新的存档目录，例如 D:\\PZServer2_new"
+            style={{ flex: 1 }}
+          />
+          <button
+            className="btn"
+            onClick={async () => {
+              const r = await window.pz.app.openDirectoryDialog()
+              if (!r.canceled) setNewDir(r.path)
+            }}
+            disabled={moving}
+          >
+            选择目录…
+          </button>
+          <button className="btn primary" onClick={moveDir} disabled={moving || running || !newDir.trim()}>
+            {moving ? '移动中…' : '移动到这里'}
+          </button>
+        </div>
+        {running && <div className="hint" style={{ marginTop: 6, color: 'var(--yellow)' }}>服务器正在运行，请先停止后再移动。</div>}
+      </div>
       <div className="card">
         <h3>存档位置</h3>
         <div className="kv">
