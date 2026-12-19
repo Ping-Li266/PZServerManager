@@ -138,7 +138,7 @@ function buildMovePlan(server) {
   return plan
 }
 
-async function moveCachedir(server, newPathRaw, onProgress) {
+async function moveCachedir(server, newPathRaw, onProgress, onCopied) {
   const st = await status(server)
   if (st.running) throw new Error('请先停止服务器再移动存档目录')
   const oldDir = path.resolve(server.cachedir)
@@ -160,30 +160,10 @@ async function moveCachedir(server, newPathRaw, onProgress) {
   const plan = buildMovePlan(server)
   if (!plan.length) throw new Error('没有可移动的服务器数据')
 
-  const worker = new Worker(path.join(__dirname, 'moveWorker.js'), {
-    workerData: { oldDir, newDir, items: plan },
-  })
-  const result = await new Promise((resolve, reject) => {
-    worker.on('message', (m) => {
-      if (!m) return
-      if (m.type === 'progress') {
-        if (typeof onProgress === 'function') onProgress(m)
-      } else if (m.type === 'done') {
-        resolve(m.result)
-      } else if (m.type === 'error') {
-        reject(new Error(m.error))
-      }
-    })
-    worker.on('error', (e) => reject(e))
-    worker.on('exit', (code) => {
-      if (code !== 0) reject(new Error('移动进程异常退出: ' + code))
-    })
-  })
-
-  // 更新启动脚本中的 -cachedir
   let batUpdated = false
   const bat = batPathOf(server)
-  if (fs.existsSync(bat)) {
+  function updateStartBat() {
+    if (!fs.existsSync(bat)) return false
     const original = fs.readFileSync(bat, 'utf8')
     let next = original
     const quoted = /\s/.test(newDir) ? `"${newDir}"` : newDir
@@ -195,9 +175,36 @@ async function moveCachedir(server, newPathRaw, onProgress) {
     if (next !== original) {
       fs.copyFileSync(bat, `${bat}.bak-${Date.now()}`)
       fs.writeFileSync(bat, next, 'utf8')
-      batUpdated = true
+      return true
     }
+    return false
   }
+
+  const worker = new Worker(path.join(__dirname, 'moveWorker.js'), {
+    workerData: { oldDir, newDir, items: plan },
+  })
+  const result = await new Promise((resolve, reject) => {
+    worker.on('message', (m) => {
+      if (!m) return
+      if (m.type === 'progress') {
+        if (typeof onProgress === 'function') onProgress(m)
+      } else if (m.type === 'copyDone') {
+        // 复制已全部完成：立刻更新启动脚本和服务器档案，不用等旧文件删完
+        batUpdated = updateStartBat()
+        if (typeof onCopied === 'function') {
+          onCopied({ oldCachedir: oldDir, newCachedir: newDir, batUpdated, bat })
+        }
+      } else if (m.type === 'done') {
+        resolve(m.result)
+      } else if (m.type === 'error') {
+        reject(new Error(m.error))
+      }
+    })
+    worker.on('error', (e) => reject(e))
+    worker.on('exit', (code) => {
+      if (code !== 0) reject(new Error('移动进程异常退出: ' + code))
+    })
+  })
 
   return {
     oldCachedir: oldDir,

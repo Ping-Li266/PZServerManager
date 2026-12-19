@@ -65,10 +65,19 @@ async function main() {
     }
   }
 
+  parentPort.postMessage({ type: 'copyDone' })
+
   // 删除旧内容（仅非 copyOnly 的项）
   const delItems = items.filter((it) => !it.copyOnly)
   for (let i = 0; i < delItems.length; i++) {
     const it = delItems[i]
+    parentPort.postMessage({
+      type: 'progress',
+      phase: 'delete',
+      percent: Math.round((i / Math.max(1, delItems.length)) * 100),
+      current: it.rel,
+      deleting: true,
+    })
     await fsp.rm(path.join(oldDir, it.rel), { recursive: true, force: true })
     parentPort.postMessage({
       type: 'progress',

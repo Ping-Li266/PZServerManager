@@ -110,9 +110,17 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('server:moveCachedir', async (event, id, newPath) => {
     try {
       const s = getServer(id)
-      const res = await serverSvc.moveCachedir(s, newPath, (p) => {
-        if (!event.sender.isDestroyed()) event.sender.send('server:moveProgress', p)
-      })
+      const res = await serverSvc.moveCachedir(
+        s,
+        newPath,
+        (p) => {
+          if (!event.sender.isDestroyed()) event.sender.send('server:moveProgress', p)
+        },
+        (info) => {
+          profiles.update(id, { cachedir: info.newCachedir })
+          if (!event.sender.isDestroyed()) event.sender.send('server:moveProgress', { phase: 'copied', percent: 100, cachedir: info.newCachedir, batUpdated: info.batUpdated })
+        }
+      )
       profiles.update(id, { cachedir: res.newCachedir })
       return { ok: true, data: res }
     } catch (e) {

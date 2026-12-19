@@ -952,9 +952,16 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
   const [newDir, setNewDir] = useState('')
   const [moving, setMoving] = useState(false)
   const [progress, setProgress] = useState<any>(null)
+  const refreshedRef = useRef(false)
   const isShared = /\\Zomboid$/i.test(server.cachedir)
   useEffect(() => {
-    const unsub = window.pz.server.onMoveProgress((p: any) => setProgress(p))
+    const unsub = window.pz.server.onMoveProgress((p: any) => {
+      setProgress(p)
+      if (!refreshedRef.current && (p.phase === 'copied' || p.phase === 'delete')) {
+        refreshedRef.current = true
+        if (onServersChanged) onServersChanged()
+      }
+    })
     return () => { if (typeof unsub === 'function') unsub() }
   }, [])
   const load = async () => {
@@ -980,6 +987,7 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
     if (!window.confirm(`确定把“${server.name}”的整个缓存/存档目录从\n${server.cachedir}\n移动到\n${newDir}\n吗？\n\n旧目录中的所有内容（Server 配置、db 账号、Saves 存档、Logs、backups 等）都会移动到新目录，启动脚本里的 -cachedir 也会同步更新。`)) return
     setMoving(true)
     setProgress(null)
+    refreshedRef.current = false
     try {
       const r = await call(window.pz.server.moveCachedir(server.id, newDir.trim()))
       onToast(`已移动存档目录到 ${r.newCachedir}${r.batUpdated ? '（启动脚本已更新）' : ''}`)
@@ -1074,9 +1082,11 @@ function SavesTab({ server, running, onToast, onServersChanged }: any) {
             </div>
             <div className="hint" style={{ marginTop: 4 }}>
               {progress
-                ? progress.phase === 'delete'
-                  ? `正在清理旧目录… ${progress.percent}%`
-                  : `正在复制文件 ${progress.percent}% · ${fmtSize(progress.done)} / ${fmtSize(progress.total)} · ${progress.current || ''}`
+                ? progress.phase === 'copied'
+                  ? '复制完成，服务器已指向新目录；正在清理旧目录…'
+                  : progress.phase === 'delete'
+                    ? `正在清理旧目录（${progress.current || ''}）… 文件很多时可能需要几分钟 ${progress.percent}%`
+                    : `正在复制文件 ${progress.percent}% · ${fmtSize(progress.done)} / ${fmtSize(progress.total)} · ${progress.current || ''}`
                 : '准备移动…'}
             </div>
           </div>
