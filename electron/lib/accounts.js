@@ -96,7 +96,7 @@ async function add(server, { username, password, role, steamid }) {
   return withWritableDb(server, (db) => {
     const dup = all(db, 'SELECT id FROM whitelist WHERE lower(username) = lower(?)', [username.trim()])
     if (dup.length) throw new Error('用户名已存在: ' + username)
-    const hash = bcrypt.hashSync(String(password || ''), 12)
+    const hash = hashPassword(password)
     const stmt = db.prepare(
       'INSERT INTO whitelist (world, username, password, lastConnection, role, authType, googleKey, steamid, ownerid, displayName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
@@ -118,7 +118,7 @@ async function update(server, id, { role, password, username }) {
     }
     if (password !== undefined && password !== '') {
       sets.push('password = ?')
-      params.push(bcrypt.hashSync(String(password), 12))
+      params.push(hashPassword(password))
     }
     if (username !== undefined && String(username).trim()) {
       sets.push('username = ?')
@@ -145,13 +145,20 @@ async function removeAccount(server, id) {
 }
 
 const DEFAULT_PASSWORD = '123456'
+// PZ 的密码校验用的是 PZcrypt.hash(password)（固定 salt），
+// 必须用同样的 salt 生成哈希，否则游戏登录会提示密码错误。
+const PZ_SALT = '$2a$12$O/BFHoDFPrfFaNPAACmWpu'
+
+function hashPassword(password) {
+  return bcrypt.hashSync(String(password || ''), PZ_SALT)
+}
 
 async function resetToDefault(server, id) {
   return withWritableDb(server, (db) => {
     const rows = all(db, 'SELECT id FROM whitelist WHERE id = ?', [Number(id)])
     if (!rows.length) throw new Error('账号不存在')
     const stmt = db.prepare('UPDATE whitelist SET password = ? WHERE id = ?')
-    stmt.run([bcrypt.hashSync(DEFAULT_PASSWORD, 12), Number(id)])
+    stmt.run([hashPassword(DEFAULT_PASSWORD), Number(id)])
     stmt.free()
     return { ok: true, password: DEFAULT_PASSWORD }
   })
@@ -160,7 +167,7 @@ async function resetToDefault(server, id) {
 async function resetAllToDefault(server) {
   return withWritableDb(server, (db) => {
     const rows = all(db, 'SELECT id FROM whitelist')
-    const hash = bcrypt.hashSync(DEFAULT_PASSWORD, 12)
+    const hash = hashPassword(DEFAULT_PASSWORD)
     const stmt = db.prepare('UPDATE whitelist SET password = ?')
     stmt.run([hash])
     stmt.free()
