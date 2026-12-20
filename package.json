@@ -28,7 +28,7 @@
   "build": {
     "appId": "local.pz.server.manager",
     "productName": "PZ Server Manager",
-    "compression": "normal",
+    "compression": "store",
     "files": [
       "dist/**",
       "electron/**",
