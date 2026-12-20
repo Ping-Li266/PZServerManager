@@ -52,6 +52,10 @@ export default function App() {
   const [showAdd, setShowAdd] = useState(false)
   const [defaults, setDefaults] = useState<any>({})
   const [busy, setBusy] = useState(false)
+  const [candidates, setCandidates] = useState<any[]>([])
+  const [bats, setBats] = useState<any[]>([])
+  const [installs, setInstalls] = useState<string[]>([])
+  const [scanMsg, setScanMsg] = useState('')
   const [form, setForm] = useState<any>({
     name: '',
     servername: '',
@@ -116,6 +120,10 @@ export default function App() {
     const ports = new Set(servers.map((s) => s.ports?.default))
     let port = 16261
     while (ports.has(port)) port += 2
+    setCandidates([])
+    setBats([])
+    setInstalls([])
+    setScanMsg('')
     setForm({
       name: '',
       servername: '',
@@ -127,6 +135,66 @@ export default function App() {
     setShowAdd(true)
   }
 
+  const normPath = (p: string) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+
+  const scanBatsFor = async (dir: string, cachedir: string, servername: string) => {
+    if (!dir) return
+    try {
+      const r = await call(window.pz.discover.serverDir(dir))
+      setBats(r.bats || [])
+      if (!r.valid) setScanMsg('该目录看起来不是服务器安装目录（缺少 java/projectzomboid.jar 或 jre64）')
+      if (r.bats && r.bats.length) {
+        const want = normPath(cachedir)
+        let best = r.bats.find((b: any) => b.servername === servername && normPath(b.cachedir) === want)
+        if (!best) best = r.bats.find((b: any) => b.servername === servername)
+        if (!best && r.bats.length === 1) best = r.bats[0]
+        if (best) setForm((prev: any) => ({ ...prev, bat: best.file }))
+      }
+    } catch (e: any) {
+      setScanMsg(e.message)
+    }
+  }
+
+  const scanCachedirHandler = async (dir: string) => {
+    setScanMsg('正在扫描存档…')
+    try {
+      const r = await call(window.pz.discover.cachedir(dir))
+      setCandidates(r.candidates || [])
+      setScanMsg(r.candidates?.length ? `找到 ${r.candidates.length} 个服务器存档，点击下面一项自动填入` : '没有在 Server 目录下找到服务器配置（*.ini）')
+    } catch (e: any) {
+      setScanMsg(e.message)
+    }
+  }
+
+  const applyCandidate = async (c: any) => {
+    setForm((prev: any) => ({
+      ...prev,
+      servername: c.servername,
+      name: prev.name || c.servername,
+      cachedir: c.cachedir,
+      port: c.defaultPort || prev.port,
+    }))
+    if (form.serverDir) await scanBatsFor(form.serverDir, c.cachedir, c.servername)
+  }
+
+  const autoDetectServerDir = async () => {
+    try {
+      const list = await call(window.pz.discover.findInstalls())
+      setInstalls(list || [])
+      if (!list || !list.length) {
+        setScanMsg('没有自动找到服务器安装目录，请手动浏览选择（含 jre64 和 StartServer64.bat 的文件夹）')
+      } else if (list.length === 1) {
+        setForm((prev: any) => ({ ...prev, serverDir: list[0] }))
+        await scanBatsFor(list[0], form.cachedir, form.servername)
+        setScanMsg('已自动找到服务器安装目录')
+      } else {
+        setScanMsg(`找到 ${list.length} 个可能的服务器安装目录，请点击选择`)
+      }
+    } catch (e: any) {
+      setScanMsg(e.message)
+    }
+  }
+
   const submitAdd = async () => {
     try {
       const servername = (form.servername || '').trim()
@@ -134,6 +202,14 @@ export default function App() {
       if (!/^[A-Za-z0-9_-]+$/.test(servername)) throw new Error('servername 只能包含字母、数字、下划线、横线')
       if (!form.cachedir || !form.serverDir) throw new Error('请填写存档目录和服务器安装目录')
       const port = Number(form.port) || 16261
+      const batName = form.bat || (servername === 'servertest' ? 'StartServer64.bat' : `StartServer64_${servername}.bat`)
+      let patched = false
+      try {
+        const r = await call(window.pz.discover.ensureBat(form.serverDir, batName, form.cachedir, servername))
+        patched = !!r.changed
+      } catch (e: any) {
+        throw new Error('找不到可用的启动脚本（' + batName + '）：' + e.message)
+      }
       const created = await call(
         window.pz.profiles.add({
           name: form.name || servername,
@@ -143,7 +219,7 @@ export default function App() {
           ports: { default: port, udp: port + 1 },
           launch: {
             mode: 'bat',
-            bat: form.bat || (servername === 'servertest' ? 'StartServer64.bat' : `StartServer64_${servername}.bat`),
+            bat: batName,
             steam: true,
           },
         })
@@ -152,7 +228,7 @@ export default function App() {
       setSelectedId(created.id)
       setShowAdd(false)
       setTab('overview')
-      showToast('服务器已添加')
+      showToast(patched ? '服务器已添加（已自动补全启动脚本参数）' : '服务器已添加')
     } catch (e: any) {
       showToast(e.message, 'error')
     }
@@ -291,6 +367,108 @@ export default function App() {
         <div className="modal-mask" onClick={() => setShowAdd(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>添加服务器</h3>
+            <p className="hint" style={{ marginTop: 0 }}>
+              已有服务器存档：点「选择并扫描…」选中包含 <span className="mono">Server</span> 文件夹的缓存目录（例如 D:\PZServer2），会自动识别 servername、端口并匹配启动脚本。
+              全新服务器可以手动填写下面各项，或直接点「自动查找」定位安装目录。
+            </p>
+            <div className="field">
+              <label>① 快速导入：已有服务器存档目录（cachedir）</label>
+              <div className="row">
+                <input type="text" value={form.cachedir} onChange={(e) => setForm({ ...form, cachedir: e.target.value })} placeholder="例如 D:\PZServer2 或 C:\Users\你\Zomboid" />
+                <button className="btn" disabled={!form.cachedir} onClick={() => scanCachedirHandler(form.cachedir)}>扫描当前</button>
+                <button
+                  className="btn primary"
+                  onClick={async () => {
+                    const r = await window.pz.app.openDirectoryDialog()
+                    if (!r.canceled) {
+                      setForm((prev: any) => ({ ...prev, cachedir: r.path }))
+                      await scanCachedirHandler(r.path)
+                    }
+                  }}
+                >
+                  选择并扫描…
+                </button>
+              </div>
+              {scanMsg && <div className="hint" style={{ marginTop: 4 }}>{scanMsg}</div>}
+              {candidates.length > 0 && (
+                <div style={{ marginTop: 6, maxHeight: 150, overflow: 'auto' }}>
+                  <table className="tbl">
+                    <thead>
+                      <tr>
+                        <th>servername</th>
+                        <th>端口</th>
+                        <th>账号库</th>
+                        <th>存档</th>
+                        <th>大小</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {candidates.map((c: any) => (
+                        <tr key={c.servername + c.cachedir} style={{ cursor: 'pointer' }} onClick={() => applyCandidate(c)}>
+                          <td className="mono">{c.servername}</td>
+                          <td>{c.defaultPort || '-'}</td>
+                          <td>{c.hasDb ? '✓' : '-'}</td>
+                          <td>{c.hasSave ? '✓' : '-'}</td>
+                          <td>{c.sizeHint || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <div className="field">
+              <label>② 服务器安装目录（含 jre64、java\projectzomboid.jar、StartServer64*.bat）</label>
+              <div className="row">
+                <input type="text" value={form.serverDir} onChange={(e) => setForm({ ...form, serverDir: e.target.value })} />
+                <button className="btn" onClick={autoDetectServerDir}>自动查找</button>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    const r = await window.pz.app.openDirectoryDialog()
+                    if (!r.canceled) {
+                      setForm((prev: any) => ({ ...prev, serverDir: r.path }))
+                      await scanBatsFor(r.path, form.cachedir, form.servername)
+                    }
+                  }}
+                >
+                  浏览…
+                </button>
+              </div>
+              {installs.length > 1 && (
+                <div className="row wrap" style={{ marginTop: 6 }}>
+                  {installs.map((it: string) => (
+                    <button
+                      key={it}
+                      className="btn small"
+                      onClick={async () => {
+                        setForm((prev: any) => ({ ...prev, serverDir: it }))
+                        await scanBatsFor(it, form.cachedir, form.servername)
+                      }}
+                    >
+                      {it}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button className="btn small" style={{ marginTop: 6 }} onClick={() => scanBatsFor(form.serverDir, form.cachedir, form.servername)}>
+                扫描启动脚本
+              </button>
+              {bats.length > 0 && (
+                <div style={{ marginTop: 6 }}>
+                  {bats.map((b: any) => (
+                    <div key={b.file} className="row" style={{ marginBottom: 2 }}>
+                      <input type="radio" checked={form.bat === b.file} onChange={() => setForm((prev: any) => ({ ...prev, bat: b.file }))} />
+                      <span className="mono">{b.file}</span>
+                      <span className="hint">
+                        servername={b.servername} · cachedir={b.cachedir}
+                        {b.xmsMB ? ` · ${(b.xmsMB / 1024).toFixed(1)}G/${((b.xmxMB || 0) / 1024).toFixed(1)}G` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             <div className="grid2">
               <div className="field">
                 <label>显示名称</label>
@@ -301,44 +479,15 @@ export default function App() {
                 <input type="text" value={form.servername} onChange={(e) => setForm({ ...form, servername: e.target.value })} placeholder="例如 server3" />
               </div>
             </div>
-            <div className="field">
-              <label>缓存/存档目录（cachedir，包含 Server、Saves、db 等文件夹）</label>
-              <div className="row">
-                <input type="text" value={form.cachedir} onChange={(e) => setForm({ ...form, cachedir: e.target.value })} />
-                <button
-                  className="btn"
-                  onClick={async () => {
-                    const r = await window.pz.app.openDirectoryDialog()
-                    if (!r.canceled) setForm({ ...form, cachedir: r.path })
-                  }}
-                >
-                  浏览…
-                </button>
-              </div>
-            </div>
-            <div className="field">
-              <label>服务器安装目录（含 jre64、StartServer64.bat）</label>
-              <div className="row">
-                <input type="text" value={form.serverDir} onChange={(e) => setForm({ ...form, serverDir: e.target.value })} />
-                <button
-                  className="btn"
-                  onClick={async () => {
-                    const r = await window.pz.app.openDirectoryDialog()
-                    if (!r.canceled) setForm({ ...form, serverDir: r.path })
-                  }}
-                >
-                  浏览…
-                </button>
-              </div>
-            </div>
             <div className="grid2">
               <div className="field">
                 <label>默认端口（UDP 端口自动 +1）</label>
                 <input type="number" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} />
               </div>
               <div className="field">
-                <label>启动脚本（服务器安装目录下的 .bat，留空自动）</label>
+                <label>启动脚本文件（服务器安装目录下）</label>
                 <input type="text" value={form.bat} onChange={(e) => setForm({ ...form, bat: e.target.value })} placeholder="StartServer64_server3.bat" />
+                <div className="hint">添加时会自动检查并在需要时补全脚本里的 -cachedir / -servername（原文件自动备份）。</div>
               </div>
             </div>
             <div className="row" style={{ marginTop: 8 }}>
@@ -353,7 +502,6 @@ export default function App() {
           </div>
         </div>
       )}
-
       {toast && <div className={`toast ${toast.type}`}>{toast.msg}</div>}
     </div>
   )

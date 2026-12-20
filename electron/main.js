@@ -10,6 +10,7 @@ const accounts = require('./lib/accounts')
 const mods = require('./lib/mods')
 const backup = require('./lib/backup')
 const client = require('./lib/client')
+const discover = require('./lib/discover')
 
 let win = null
 
@@ -155,6 +156,11 @@ if (gotLock) app.whenReady().then(() => {
   ipcMain.handle('backup:list', ok(async (id) => backup.list(getServer(id))))
   ipcMain.handle('backup:create', ok(async (id) => backup.create(getServer(id))))
   ipcMain.handle('backup:restore', ok(async (id, name) => backup.restore(getServer(id), name)))
+
+  ipcMain.handle('discover:cachedir', ok(async (dir) => discover.scanCachedir(dir)))
+  ipcMain.handle('discover:serverDir', ok(async (dir) => discover.scanServerDir(dir)))
+  ipcMain.handle('discover:findInstalls', ok(async () => discover.findServerInstalls()))
+  ipcMain.handle('discover:ensureBat', ok(async (serverDir, batName, cachedir, servername) => discover.ensureBatArgs(serverDir, batName, cachedir, servername)))
 
   ipcMain.handle('client:get', ok(async () => client.get()))
   ipcMain.handle('client:set', ok(async (options) => client.set(options)))

@@ -53,6 +53,12 @@ contextBridge.exposeInMainWorld('pz', {
     create: (id) => invoke('backup:create', id),
     restore: (id, name) => invoke('backup:restore', id, name),
   },
+  discover: {
+    cachedir: (dir) => invoke('discover:cachedir', dir),
+    serverDir: (dir) => invoke('discover:serverDir', dir),
+    findInstalls: () => invoke('discover:findInstalls'),
+    ensureBat: (serverDir, batName, cachedir, servername) => invoke('discover:ensureBat', serverDir, batName, cachedir, servername),
+  },
   client: {
     get: () => invoke('client:get'),
     set: (options) => invoke('client:set', options),
